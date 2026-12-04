@@ -255,6 +255,14 @@ public partial class Opponent : Node3D, IBallHitter
         body = GetNode<Node3D>("Body");
         upperBody = body.GetNode<Node3D>("Upper");
         chest = upperBody.GetNode<Node3D>("Chest");
+        // The hips and seat as one smooth shape (PelvisShape) in the scene's shorts material.
+        if (upperBody.GetNodeOrNull<MeshInstance3D>("Pelvis") is { } pelvis)
+        {
+            Material shorts = (pelvis.Mesh as PrimitiveMesh)?.Material ?? pelvis.MaterialOverride;
+            pelvis.Mesh = PelvisShape.Mesh;
+            pelvis.MaterialOverride = shorts;
+            pelvis.Position = Vector3.Zero; // the shape is made round the hip joints
+        }
         legs =new[] { body.GetNode<Leg>("LegLeft"), body.GetNode<Leg>("LegRight") };
         rightArm = GetNode<Arm>("ArmRight");
         leftArm = GetNode<Arm>("ArmLeft");
@@ -324,6 +332,10 @@ public partial class Opponent : Node3D, IBallHitter
         if (motionTossed && !motionStruck && motionTime >= serveMotion.ContactAt - 1e-4f)
         {
             motionStruck = true;
+            // The hidden step: one of its touches at random decides the spin; the finish played
+            // after it is the same whichever it is (a fake for the receiver).
+            if (serveMotion.PickTouch() is PoseSequence.Touch touch)
+                DebugOverlay.Log($"  {Tag} serve's hidden touch: {touch.Words}, {touch.Ms:F1} ms on the blade, {touch.Spin} spin{(touch.Brush != null ? ", brushed " + touch.Brush : "")} (1 of {serveMotion.Touches.Count}), behind the same finish");
             topspinServe = !serveMotion.Underspin;
             serveSpin = serveMotion.Spin;
             serveBrush = serveMotion.Brush;

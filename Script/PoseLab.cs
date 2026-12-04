@@ -393,7 +393,7 @@ public partial class PoseLab : Node3D
             body.AddChild(leg);
         upper = new Node3D { Name = "Upper" };
         body.AddChild(upper);
-        upper.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.165f, Height = 0.36f, Material = shorts }, Position = new Vector3(0f, 0.1f, 0f) });
+        upper.AddChild(new MeshInstance3D { Mesh = PelvisShape.Mesh, MaterialOverride = shorts }); // hips and seat, smooth
         chest = new Node3D { Name = "Chest", Position = new Vector3(0f, WaistHeight, 0f) };
         upper.AddChild(chest);
         chest.AddChild(new MeshInstance3D { Mesh = new CapsuleMesh { Radius = 0.17f, Height = 0.48f, Material = shirt }, Position = new Vector3(0f, 0.2f, 0f) });
@@ -1690,6 +1690,9 @@ public partial class PoseLab : Node3D
         methodTable = new MethodTable { Name = "MethodTable" };
         AddChild(methodTable);
         actionButtons.AddChild(MakeButton("Method table…", () => methodTable.PopupCentered()));
+        contactPopup = new ContactPopup { Name = "ContactPopup" };
+        AddChild(contactPopup);
+        WireContactPopup();
         // The racket collection: equip the player and the NPCs.
         actionButtons.AddChild(MakeButton("Rackets…", () => RacketLocker.Open(GetTree())));
         // Rallies planned from above, for the NPCs to play.
@@ -1778,12 +1781,19 @@ public partial class PoseLab : Node3D
         // The contact: the focus of a stroke. How the racket goes through the ball (finish) and the
         // spin it is shaped for, with what the game's contact physics makes of it.
         box = Section(root, "CONTACT  (racket meets ball)", "contact", true, focus: true);
+        // A line here; the contact itself is worked in its popup (ContactPopup): the touch on the
+        // blade, the touch styles of the hidden step, what the game makes of it, and the swing.
+        contactSummary = Small("");
+        contactSummary.AddThemeColorOverride("font_color", new Color(0.85f, 0.82f, 0.75f));
+        box.AddChild(contactSummary);
+        box.AddChild(MakeButton("Contact on the blade…", () => ShowBladeTouch(true)));
+        VBoxContainer result = contactPopup.Result, swing = contactPopup.Swing;
         contactLine = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         contactLine.AddThemeFontSizeOverride("font_size", 16);
-        box.AddChild(contactLine);
+        result.AddChild(contactLine);
         contactDetail = Small("");
         contactDetail.AddThemeColorOverride("font_color", new Color(0.85f, 0.82f, 0.75f));
-        box.AddChild(contactDetail);
+        result.AddChild(contactDetail);
         var spinRow = new HBoxContainer();
         var spinName = Small("Spin");
         spinName.SizeFlagsHorizontal = Control.SizeFlags.Fill;
@@ -1800,7 +1810,7 @@ public partial class PoseLab : Node3D
         spinPicker.SetItemTooltip(3, "the path at 10° to the face, grazing the ball: much spin, a slower ball");
         spinPicker.ItemSelected += i => PickSpin((PoseSequence.SpinLevel)(int)i);
         spinRow.AddChild(spinPicker);
-        box.AddChild(spinRow);
+        swing.AddChild(spinRow);
         var finishRow = new HBoxContainer();
         var finishName = Small("Finish");
         finishName.SizeFlagsHorizontal = Control.SizeFlags.Fill;
@@ -1815,7 +1825,7 @@ public partial class PoseLab : Node3D
         finishPicker.SetItemTooltip(2, "slow acceleration, braked before the ball: a soft, light touch with less spin");
         finishPicker.ItemSelected += i => PickFinish((PoseSequence.FinishStyle)(int)i);
         finishRow.AddChild(finishPicker);
-        box.AddChild(finishRow);
+        swing.AddChild(finishRow);
         var brushRow = new HBoxContainer();
         var brushName = Small("Brush");
         brushName.SizeFlagsHorizontal = Control.SizeFlags.Fill;
@@ -1840,16 +1850,16 @@ public partial class PoseLab : Node3D
             PickSpin(sequence.ContactSpin);
         };
         brushRow.AddChild(brushPicker);
-        box.AddChild(brushRow);
+        swing.AddChild(brushRow);
         lockBox = new CheckBox { Text = "the picked step meets the ball (blade kept on the ball)" };
         lockBox.AddThemeFontSizeOverride("font_size", 12);
         lockBox.TooltipText = "The blade is brought to the ball (the arm, hand and wrist with it) and kept on it, touching anywhere on the face, whatever joint you move in this step. Move the ball (T) and the blade follows.";
         lockBox.Toggled += LockContact;
-        box.AddChild(lockBox);
+        swing.AddChild(lockBox);
         var contactButtons = new HFlowContainer();
         contactButtons.AddChild(MakeButton("Make the finish step", MakeFinish));
         contactButtons.AddChild(MakeButton("▶ Play through the contact", PlayContact));
-        box.AddChild(contactButtons);
+        swing.AddChild(contactButtons);
 
         // Play.
         box = Section(root, "PLAY", "play", true);
@@ -2004,7 +2014,7 @@ public partial class PoseLab : Node3D
     }
 
     // The focus bar: what is being edited now (the action, the step, the part, the mode).
-    Label focusLabel, contactLine, contactDetail;
+    Label focusLabel, contactLine, contactDetail, contactSummary;
     OptionButton spinPicker;
     CheckBox shortTurnBox;
     string focusShown;
@@ -2072,7 +2082,8 @@ public partial class PoseLab : Node3D
             return;
         }
         int c = sequence.ContactIndex;
-        PoseSequence.Step before = sequence.Steps[c - 1], contact = sequence.Steps[c], after = sequence.Steps[c + 1];
+        int fin = sequence.FinishIndex;
+        PoseSequence.Step before = sequence.Steps[c - 1], contact = sequence.Steps[c], after = sequence.Steps[fin];
         // A serve's contact found as the step nearest the ball is named for it, so it stays this
         // step once the moves round it change (the game looks for a step named "contact" first);
         // a step marked as meeting the ball is the contact already.
@@ -2106,26 +2117,13 @@ public partial class PoseLab : Node3D
             // spinning it about n x brush, so brushing along n x axis spins it about the axis); the
             // ball going forward (+ Z): topspin about + X, backspin about - X, brushed across to
             // the left about - Y, to the right about + Y. As made: the way the path goes.
-            Vector3 Along(Vector3 way) => way - n * n.Dot(way);
-            Vector3 brush = sequence.ContactBrush switch
-            {
-                PoseSequence.Brush.Top => n.Cross(Vector3.Right),
-                PoseSequence.Brush.Back => n.Cross(Vector3.Left),
-                PoseSequence.Brush.SideLeft => n.Cross(Vector3.Down),
-                PoseSequence.Brush.SideRight => n.Cross(Vector3.Up),
-                _ => Along(into),
-            };
-            if (brush.Length() < 1e-3f)
-                brush = Vector3.Up - n * n.Dot(Vector3.Up); // straight in: brush up
-            if (brush.Length() < 1e-3f)
-                brush = Vector3.Right - n * n.Dot(Vector3.Right);
-            float angle = Mathf.DegToRad(PoseSequence.BrushAngle(level));
-            Vector3 way = (brush.Normalized() * Mathf.Cos(angle) + n * Mathf.Sin(angle)).Normalized();
+            Vector3 way = BrushPath(n, into, sequence.ContactBrush, level);
             Put(before.Values, at - way * Mathf.Max(into.Length(), 0.05f));
             Put(after.Values, at + way * Mathf.Max(a.DistanceTo(at), keepFinishLength ? 0.05f : 0.05f));
             EaseMoved(before, after);
         }
-        if (step == c - 1 || step == c + 1)
+        sequence.ShapeHidden(); // the ball leaving the blade, on the new way out
+        if (step == c - 1 || step == fin || step == sequence.HiddenIndex)
             PickStep(step); // the picked step shown as it is now
         RefreshSteps();
         UpdateContact();
@@ -2134,6 +2132,31 @@ public partial class PoseLab : Node3D
             ? "spin: your path into the ball, as you made it"
             : $"spin: the move into the contact and out of it turned to {PoseSequence.BrushAngle(level):F0}° to the face (the contact pose kept): {ContactSummary()}"));
         PlayContact();
+    }
+
+    // The way the racket goes through the ball (own frame, unit) for a brush and a spin level,
+    // the face's normal n: along the face the way that gives the spin asked (the rubber drags the
+    // ball's touching point along, spinning it about n x brush, so brushing along n x axis spins
+    // it about the axis); the ball going forward (+ Z): topspin about + X, backspin about - X,
+    // brushed across to the left about - Y, to the right about + Y; as made: the way the path into
+    // the contact goes. Then turned into the face to the level's angle (PoseSequence.BrushAngle).
+    static Vector3 BrushPath(Vector3 n, Vector3 into, PoseSequence.Brush brushing, PoseSequence.SpinLevel level)
+    {
+        Vector3 Along(Vector3 way) => way - n * n.Dot(way);
+        Vector3 brush = brushing switch
+        {
+            PoseSequence.Brush.Top => n.Cross(Vector3.Right),
+            PoseSequence.Brush.Back => n.Cross(Vector3.Left),
+            PoseSequence.Brush.SideLeft => n.Cross(Vector3.Down),
+            PoseSequence.Brush.SideRight => n.Cross(Vector3.Up),
+            _ => Along(into),
+        };
+        if (brush.Length() < 1e-3f)
+            brush = Vector3.Up - n * n.Dot(Vector3.Up); // straight in: brush up
+        if (brush.Length() < 1e-3f)
+            brush = Vector3.Right - n * n.Dot(Vector3.Right);
+        float angle = Mathf.DegToRad(PoseSequence.BrushAngle(level == PoseSequence.SpinLevel.AsShaped ? PoseSequence.SpinLevel.Light : level));
+        return (brush.Normalized() * Mathf.Cos(angle) + n * Mathf.Sin(angle)).Normalized();
     }
 
     // The steps whose racket the spin moved: the waist and hand turned to ease the wrist there
@@ -2249,6 +2272,9 @@ public partial class PoseLab : Node3D
             sequence.Steps[step].Values = new Dictionary<string, float>(pose);
             Status($"step {step + 1} meets the ball: the blade is on it ({lockNote}); move any joint and it stays on the ball. "
                 + (ballPlaced ? "" : "The ball was put on the middle of the face: move it (T) to where the stroke meets it, the blade follows."));
+            RefreshSteps();
+            ShowBladeTouch(true); // the touch on the red rubber and the time on the blade
+            return;
         }
         else
         {
@@ -2296,11 +2322,14 @@ public partial class PoseLab : Node3D
             contact.Duration = Mathf.Max(contact.Duration, 0.25f);
             c = 1;
         }
-        bool made = c + 1 >= sequence.Steps.Count;
+        bool made = sequence.FinishIndex >= sequence.Steps.Count;
         if (made)
-            sequence.Steps.Insert(c + 1, new PoseSequence.Step { Name = "finish", Duration = 0.2f, Values = new Dictionary<string, float>(contact.Values) });
+            sequence.Steps.Insert(sequence.FinishIndex, new PoseSequence.Step { Name = "finish", Duration = 0.2f, Values = new Dictionary<string, float>(contact.Values) });
+        // The hidden step between: how the touch really ends, behind this finish.
+        if (sequence.HiddenIndex < 0)
+            sequence.AddHidden(IsServe ? PoseSequence.ServeEndings : PoseSequence.StrokeEndings);
         PoseSequence.SpinLevel level = sequence.ContactSpin == PoseSequence.SpinLevel.AsShaped ? PoseSequence.SpinLevel.Light : sequence.ContactSpin;
-        PoseSequence.Step after = sequence.Steps[c + 1];
+        PoseSequence.Step after = sequence.Steps[sequence.FinishIndex];
         // The follow-through: a hit through the middle stops soonest, a thin brush runs on longest.
         float length = level switch { PoseSequence.SpinLevel.None => 0.22f, PoseSequence.SpinLevel.Light => 0.3f, _ => 0.38f };
         Vector3 at = PoseRig.RacketAt(contact.Values);
@@ -2520,10 +2549,20 @@ public partial class PoseLab : Node3D
 
     // The contact card: the result in large type (its colour by the spin: blue none, yellow light,
     // orange heavy), the racket and path underneath, and the pickers as the motion has them.
+    // The contact card (in the contact popup), the line about it in the panel, and the popup's
+    // blade and touch styles.
     void UpdateContact()
     {
         if (contactLine == null)
             return;
+        UpdateContactCard();
+        int touches = sequence.Touches.Count;
+        contactSummary.Text = contactLine.Text + (touches > 0 ? $"\nhidden step: {touches} touch style(s), the NPC picks one" : sequence.HasFinish ? "\nno hidden step: the finish shows the real spin" : "");
+        ShowBladeTouch(false); // the popup, if open, follows the contact too
+    }
+
+    void UpdateContactCard()
+    {
         spinPicker.Selected = (int)sequence.ContactSpin;
         brushPicker.Selected = (int)sequence.ContactBrush;
         spinPicker.Disabled = !sequence.HasFinish;
@@ -2937,10 +2976,14 @@ public partial class PoseLab : Node3D
                 ? $"{i + 1}. {s.Name}   (start, at 0.00 s)"
                 : $"{i + 1}. {s.Name}   (+{s.Duration:F2} s, at {sequence.StartOf(i):F2} s)")
                 + (sequence.HasFinish && i == sequence.ContactIndex && sequence.ContactSpin != PoseSequence.SpinLevel.AsShaped ? $"   [{sequence.ContactSpin.ToString().ToLower()} spin]" : "")
-                + (sequence.HasFinish && i == sequence.ContactIndex + 1 && sequence.Finish != PoseSequence.FinishStyle.Normal ? $"   [{sequence.Finish.ToString().ToLower()} finish]" : "")
+                + (sequence.HasFinish && i == sequence.FinishIndex && sequence.Finish != PoseSequence.FinishStyle.Normal ? $"   [{sequence.Finish.ToString().ToLower()} finish]" : "")
+                + (sequence.HasFinish && i == sequence.FinishIndex && sequence.HiddenIndex >= 0 ? "   [the fake: the same for every ending]" : "")
+                + (i == sequence.HiddenIndex ? $"   [{sequence.Touches.Count} touch styles: {string.Join(", ", sequence.Touches.ConvertAll(t => t.Words))}]" : "")
                 + (i > 0 && s.ShortTurn ? "   [short turn]" : ""));
             if (i == sequence.ContactIndex)
                 stepList.SetItemCustomFgColor(i, new Color(1f, 0.65f, 0.25f)); // the contact stands out
+            else if (i == sequence.HiddenIndex)
+                stepList.SetItemCustomFgColor(i, new Color(0.7f, 0.6f, 1f)); // the hidden step
         }
         if (finishPicker != null)
         {

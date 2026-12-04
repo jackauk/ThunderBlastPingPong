@@ -2,8 +2,8 @@ using Godot;
 
 // Rules and flow of a game to 11: judging every bounce, scoring and the HUD. When an NPC serves
 // the camera closes in on it, the serve plays in slow motion from the contact point with its
-// flight path drawn ahead of the ball, and once the ball crosses the net the game returns to
-// normal speed and the playing view.
+// flight path drawn ahead of the ball and an arrow round it showing its spin, and once the ball
+// crosses the net the arrow goes and the game returns to normal speed and the playing view.
 //
 // Against the player the NPC serves every point. In NPC vs NPC mode (N key, or the
 // --npc-vs-npc user argument) a second NPC takes the player's end: the serve changes every two
@@ -49,6 +49,7 @@ public partial class Match : Node3D
     Opponent nearOpponent;  // near end, playing instead of the player in NPC vs NPC mode
     CameraRig cameraRig;
     TrajectoryGuide guide;
+    SpinArrow spinArrow;    // round the served ball during the slow motion
     Label scoreLabel;
     Label messageLabel;
     Label hintLabel;
@@ -70,12 +71,24 @@ public partial class Match : Node3D
 
     public override void _Ready()
     {
+        // On a phone (Host the match, on the start screen, PhoneController) the table is shown
+        // sideways and the screen kept on.
+        if (OS.HasFeature("mobile"))
+        {
+            DisplayServer.ScreenSetOrientation(DisplayServer.ScreenOrientation.SensorLandscape);
+            DisplayServer.ScreenSetKeepOn(true);
+        }
+        // The phone racket's host (on the PC or the hosting phone), waiting for a racket phone
+        // over Bluetooth.
+        AddChild(new PhoneHost { Name = "PhoneHost" });
         ball = GetNode<Ball>("Ball");
         blade = GetNode<Blade>("Blade");
         opponent = GetNode<Opponent>("Opponent");
         nearOpponent = GetNode<Opponent>("OpponentNear");
         cameraRig = GetNode<CameraRig>("Camera");
         guide = GetNode<TrajectoryGuide>("TrajectoryGuide");
+        spinArrow = new SpinArrow { Name = "SpinArrow" };
+        AddChild(spinArrow);
         scoreLabel = GetNode<Label>("HUD/Score");
         messageLabel = GetNode<Label>("HUD/Message");
         hintLabel = GetNode<Label>("HUD/Hint");
@@ -265,12 +278,17 @@ public partial class Match : Node3D
         nearOpponent.Freshen();
     }
 
+    // The racket phone connected or gone (PhoneHost): the help line says how to play.
+    public void RefreshHint() => UpdateHint();
+
+    const string PhoneHint = "Racket phone: sweep across to place the racket (its height follows the ball), the blade turns as the phone  |  Held still: no shot  |  Gentle move: block / push  |  Swing up: drive (fast at a high ball: smash)  |  Swing down: cut / chop  |  The faster the swing, the harder  |  Ball glow: orange = topspin, blue = backspin";
+
     void UpdateHint()
     {
         string plan = StrategyRun.Active != null ? $"Strategy: {StrategyRun.Active.Name}  |  " : "";
         hintLabel.Text = plan + (npcMatch
             ? $"NPC vs NPC  |  M: slow motion ({SlowModes[slowMode].Name})  |  N: play against the CPU yourself  |  F2: freeze and pose  |  F3: rackets  |  Ball glow: orange = topspin, blue = backspin"
-            : playerHint + "  |  N: NPC vs NPC  |  F2: freeze and pose  |  F3: rackets") + "  |  F4: strategy map";
+            : (RemoteRacket.InUse ? PhoneHint : playerHint) + "  |  N: NPC vs NPC  |  F2: freeze and pose  |  F3: rackets") + "  |  F4: strategy map";
     }
 
     void NewGame()
@@ -354,6 +372,7 @@ public partial class Match : Node3D
         Engine.TimeScale = Mathf.Min(ServeTimeScale, WantedTimeScale()); // slower still if the slow motion is slower
         cameraRig.Mode = CameraRig.Shot.FollowBall;
         guide.Plot(ball.State, 2);
+        spinArrow.Attach(ball); // from the moment the ball leaves the blade
         messageLabel.Text = "";
         DebugOverlay.Log($"slow motion x{ServeTimeScale:F2}");
     }
@@ -361,6 +380,7 @@ public partial class Match : Node3D
     void EndServeReplay()
     {
         serveReplay = false;
+        spinArrow.Detach();
         cameraRig.Mode = npcMatch ? CameraRig.Shot.Broadcast : CameraRig.Shot.Player;
         DebugOverlay.Log("ball over the net: back to normal speed");
     }
@@ -446,6 +466,8 @@ public partial class Match : Node3D
         scoreLabel.Text = npcMatch
             ? $"{Who(1).ToUpper()}  {playerScore} : {opponentScore}  {Who(-1).ToUpper()}"
             : $"YOU  {playerScore} : {opponentScore}  CPU";
+        PhoneHost.Status(scoreLabel.Text); // the score on the phone racket's screen too
+        RemoteRacket.Recentre();           // and its middle taken again once it is held still
         static string Tired(Opponent npc) => $"tired {npc.Fatigue.Level * 100f:F0}%";
         tiredLabel.Text = npcMatch
             ? $"{Tired(nearOpponent)}          {Tired(opponent)}"

@@ -1,0 +1,11 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Debug review screenshots and logs
+/Review/
+
+# Video-to-motion tool: its Python environment and pose model (Tools/video2motion.sh sets them up)
+/Tools/.venv/
+/Tools/models/
+/Tools/__pycache__/

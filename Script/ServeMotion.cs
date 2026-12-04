@@ -25,7 +25,36 @@ public sealed class ServeMotion
     public bool Underspin;
     public PoseSequence.SpinLevel Spin; // how much spin, as the Pose Lab's contact is shaped for
     public PoseSequence.Brush Brush;    // which way the racket brushes the ball (the kind of spin)
+    // The hidden step's touches (empty: none): the ways the touch can really end behind the same
+    // finish, as set in the Pose Lab. Each serve picks one at random (PickTouch), whose spin and
+    // brush then decide the serve's.
+    public List<PoseSequence.Touch> Touches = new();
     public float Length => Sequence.Length;
+
+    // One of the touches at random, the serve's spin set from it (null without touches).
+    public PoseSequence.Touch PickTouch()
+    {
+        if (Touches.Count == 0)
+            return null;
+        PoseSequence.Touch t = Touches[GD.RandRange(0, Touches.Count - 1)];
+        Use(t);
+        return t;
+    }
+
+    // The serve's spin from a touch: its level and brush, underspin as the motion has it when it
+    // brushes the way the motion goes, else as Read sets it for a brush.
+    void Use(PoseSequence.Touch t)
+    {
+        (Spin, Brush) = (t.Level, t.Brushing);
+        if (Brush == PoseSequence.Brush.Top)
+            Underspin = false;
+        else if (Brush != PoseSequence.Brush.AsMade)
+            Underspin = true;
+        else
+            Underspin = madeUnderspin;
+    }
+
+    bool madeUnderspin; // as the motion's path and face have it
 
     public Dictionary<string, float> PoseAt(float time) => Sequence.Sample(Mathf.Clamp(time, 0f, Length));
     public Vector3 BallAt(float time)
@@ -122,6 +151,8 @@ public sealed class ServeMotion
             float nearest = float.MaxValue;
             for (int i = apex + 1; i < steps.Count; i++)
             {
+                if (steps[i].Hidden)
+                    continue; // the ball leaving the blade, not meeting it
                 float d = PoseRig.RacketAt(steps[i].Values).DistanceTo(Ball(steps[i].Values));
                 if (d < nearest)
                 {
@@ -150,13 +181,15 @@ public sealed class ServeMotion
         // Brushing under (face open past 45 degrees, or the racket coming down into the ball)
         // gives underspin; brushing up the back, topspin.
         Vector3 before = PoseRig.RacketAt(steps[contact - 1].Values);
-        motion.Underspin = steps[contact].Values.GetValueOrDefault("racket.open") > 45f || racket.Y < before.Y;
+        motion.Underspin = motion.madeUnderspin = steps[contact].Values.GetValueOrDefault("racket.open") > 45f || racket.Y < before.Y;
         motion.Spin = sequence.ContactIndex == contact ? sequence.ContactSpin : PoseSequence.SpinLevel.AsShaped;
         motion.Brush = sequence.ContactIndex == contact ? sequence.ContactBrush : PoseSequence.Brush.AsMade;
         if (motion.Brush == PoseSequence.Brush.Top)
             motion.Underspin = false;
         else if (motion.Brush != PoseSequence.Brush.AsMade)
             motion.Underspin = true; // backspin, or sidespin served with a little backspin under it
+        if (sequence.ContactIndex == contact)
+            motion.Touches = sequence.Touches;
         return motion;
     }
 
@@ -182,5 +215,5 @@ public sealed class ServeMotion
     }
 
     public override string ToString() =>
-        $"{Name} ({(Spin == PoseSequence.SpinLevel.AsShaped ? "" : Spin.ToString().ToLower() + " ")}{(Underspin ? "underspin" : "topspin")}; toss at {TossAt:F2} s, contact at {ContactAt:F2} s, ends {Length:F2} s)";
+        $"{Name} ({(Touches.Count > 0 ? $"hidden touches: {string.Join(", ", Touches.ConvertAll(t => t.Words))}" : (Spin == PoseSequence.SpinLevel.AsShaped ? "" : Spin.ToString().ToLower() + " ") + (Underspin ? "underspin" : "topspin"))}; toss at {TossAt:F2} s, contact at {ContactAt:F2} s, ends {Length:F2} s)";
 }

@@ -55,7 +55,8 @@ public class Strategy
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
-    public static string PathOf(string name) => ProjectSettings.GlobalizePath($"{Folder}/{name}.json");
+    public static string PathOf(string name) => ProjectSettings.GlobalizePath(ResOf(name));
+    public static string ResOf(string name) => $"{Folder}/{name}.json";
 
     public void Save()
     {
@@ -65,10 +66,11 @@ public class Strategy
 
     public static Strategy Load(string name)
     {
-        string path = PathOf(name);
-        if (!File.Exists(path))
+        // (GameData: from the project folder, or packed in the APK)
+        string path = ResOf(name);
+        if (!GameData.Exists(path))
             return null;
-        Strategy s = JsonSerializer.Deserialize<Strategy>(File.ReadAllText(path));
+        Strategy s = JsonSerializer.Deserialize<Strategy>(GameData.Read(path));
         if (s != null)
             s.Name = name;
         return s;
@@ -76,10 +78,7 @@ public class Strategy
 
     public static List<string> Saved()
     {
-        string folder = ProjectSettings.GlobalizePath(Folder);
-        return Directory.Exists(folder)
-            ? Directory.GetFiles(folder, "*.json").Select(Path.GetFileNameWithoutExtension).OrderBy(n => n).ToList()
-            : new List<string>();
+        return GameData.JsonNames(Folder);
     }
 
     // A new plan: A serves short backspin to B's forehand, B pushes it back long to A's backhand,

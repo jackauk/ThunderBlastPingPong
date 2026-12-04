@@ -34,7 +34,7 @@ public static class RacketCatalog
     {
         get
         {
-            System.DateTime time = File.Exists(Disk) ? File.GetLastWriteTimeUtc(Disk) : default;
+            System.DateTime time = GameData.Stamp(FilePath); // on disk, or packed in the APK
             if (!read || time != readTime)
             {
                 read = true;
@@ -44,7 +44,7 @@ public static class RacketCatalog
                 {
                     try
                     {
-                        data = JsonSerializer.Deserialize<Data>(File.ReadAllText(Disk), Json) ?? new Data();
+                        data = JsonSerializer.Deserialize<Data>(GameData.Read(FilePath), Json) ?? new Data();
                     }
                     catch (System.Exception e) when (e is IOException or JsonException)
                     {
@@ -88,9 +88,8 @@ public static class Equipment
     {
         get
         {
-            System.DateTime time = File.Exists(Disk) ? File.GetLastWriteTimeUtc(Disk) : default;
-            string catalog = ProjectSettings.GlobalizePath(RacketCatalog.FilePath);
-            System.DateTime ctime = File.Exists(catalog) ? File.GetLastWriteTimeUtc(catalog) : default;
+            System.DateTime time = GameData.Stamp(FilePath); // on disk, or packed in the APK
+            System.DateTime ctime = GameData.Stamp(RacketCatalog.FilePath);
             if (!read || time != readTime || ctime != catalogTime)
             {
                 read = true;
@@ -103,7 +102,7 @@ public static class Equipment
                 {
                     try
                     {
-                        table = JsonSerializer.Deserialize<Dictionary<string, RacketSetup>>(File.ReadAllText(Disk), RacketCatalog.Json) ?? new();
+                        table = JsonSerializer.Deserialize<Dictionary<string, RacketSetup>>(GameData.Read(FilePath), RacketCatalog.Json) ?? new();
                     }
                     catch (System.Exception e) when (e is IOException or JsonException)
                     {

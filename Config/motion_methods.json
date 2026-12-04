@@ -3,7 +3,8 @@
     "ready_normal"
   ],
   "serve": [
-    "handing_the_shuttlecock_2"
+    "handing_the_shuttlecock_2",
+    "serve_fh_right_handing_the_shuttlecock"
   ],
   "bh_push.first": [
     "move_in_short_left"

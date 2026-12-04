@@ -48,6 +48,19 @@ public static class BladeShape
     public static ArrayMesh Rubber => rubber ??= Extrude(RubberOutline(), RubberHalfThickness);
     public static ArrayMesh Handle => handle ??= Loft(HandleStations, 28, 3f);
 
+    // The outlines seen face on (x across, y along the blade, metres), for drawings of the racket.
+    public static Vector2[] BladeFace => BladeOutline();
+    public static Vector2[] RubberFace => RubberOutline();
+    public static Vector2[] HandleFace()
+    {
+        var outline = new List<Vector2>();
+        foreach (Vector3 s in HandleStations)
+            outline.Add(new Vector2(s.Y, s.X));
+        for (int i = HandleStations.Length - 1; i >= 0; i--)
+            outline.Add(new Vector2(-HandleStations[i].Y, HandleStations[i].X));
+        return outline.ToArray();
+    }
+
     // The +X side of the outline from the top of the head down to the end of the tang, smoothed.
     static List<Vector2> RightSide()
     {

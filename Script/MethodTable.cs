@@ -229,7 +229,7 @@ public partial class MethodTable : Window
     static string ReadyStanceFallback(HashSet<string> saved)
     {
         string newest = saved.Where(ReadyStance.IsReadyName)
-            .OrderByDescending(n => System.IO.File.GetLastWriteTimeUtc(PoseSequence.PathOf(n))).FirstOrDefault();
+            .OrderByDescending(n => GameData.Stamp(PoseSequence.ResOf(n))).FirstOrDefault();
         return newest == null ? "None saved: the NPC's own ready" : $"Meanwhile the newest ready_* ({newest})";
     }
 }

@@ -1,0 +1,7 @@
+# Wokwi for VS Code: open this folder's diagram.json (or run "Wokwi: Start Simulator") after
+# building with PlatformIO (pio run). The extension's own gateway lets the simulated ESP32 reach
+# the game on this PC at host.wokwi.internal.
+[wokwi]
+version = 1
+firmware = '.pio/build/esp32dev/firmware.bin'
+elf = '.pio/build/esp32dev/firmware.elf'

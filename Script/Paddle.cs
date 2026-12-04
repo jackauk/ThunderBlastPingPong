@@ -169,6 +169,13 @@ public partial class Paddle : Node3D
     public bool Forehand { get; private set; } = true;
     public float Windup;     // target, set by the owner every frame
     public float FaceTilt;   // extra face angle in radians, negative closes the face
+    // The racket held at this turn (racket space to holder space), instead of the grip and face
+    // (the phone racket: held as the phone is). A stroke's follow-through still plays its own.
+    public Basis? Held;
+    public Basis HeldReady = Basis.Identity; // Held in the ready hold: the racket's head is at the hitting point then
+    // Where the hand holds the handle (racket space): a Held racket turns about it, as a wrist
+    // flicks it, the head swinging round.
+    static readonly Vector3 HandleGrip = new(0f, -0.15f, 0f);
     public StrokeStyle Style = StrokeStyle.Drive; // the stroke being prepared, set by the owner
 
     // Where the gripping hand's wrist is, for an arm to reach, and where it would be with the
@@ -397,10 +404,18 @@ public partial class Paddle : Node3D
         restPose = new Transform3D(new Basis(Vector3.Right, FaceTilt) * GripPose(s, 0f), Vector3.Zero);
         Basis face = new Basis(Vector3.Up, yaw) * new Basis(Vector3.Right, pitch);
         Basis basis = face * gripPose;
+        if (Held is Basis held && !striking)
+        {
+            basis = held;
+            restPose = new Transform3D(basis, Vector3.Zero);
+        }
         // Hand and paddle turn rigidly about the swing centre (unless an arm drives them).
         if (!Driven)
         {
-            Transform = new Transform3D(swing * basis, pivot - swing * pivot);
+            Transform = Held.HasValue && !striking
+                // The hand stays where the ready hold puts it; the racket turns about the handle.
+                ? new Transform3D(basis, HeldReady * HandleGrip - basis * HandleGrip)
+                : new Transform3D(swing * basis, pivot - swing * pivot);
             if (AvoidTable)
                 LiftOffTable();
         }

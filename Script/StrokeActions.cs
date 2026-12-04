@@ -472,6 +472,10 @@ public static class StrokeActions
                         p[key] += dz;
             }
         }
+        // A stroke or serve meeting the ball: the hidden step after the contact, the ball leaving
+        // the blade, with the ways that touch can end behind the same finish (the NPC picks one).
+        if (sequence.Steps.Exists(s => s.Name.ToLowerInvariant().Contains("contact")))
+            sequence.AddHidden(t.Serve ? PoseSequence.ServeEndings : PoseSequence.StrokeEndings);
         return sequence;
     }
 

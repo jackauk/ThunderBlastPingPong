@@ -54,7 +54,7 @@ public static class MotionMethods
     {
         get
         {
-            System.DateTime time = File.Exists(Disk) ? File.GetLastWriteTimeUtc(Disk) : default;
+            System.DateTime time = GameData.Stamp(FilePath); // on disk, or packed in the APK
             if (!read || time != readTime)
             {
                 read = true;
@@ -64,7 +64,7 @@ public static class MotionMethods
                 {
                     try
                     {
-                        table = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(File.ReadAllText(Disk)) ?? new();
+                        table = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(GameData.Read(FilePath)) ?? new();
                     }
                     catch (System.Exception e) when (e is IOException or JsonException)
                     {

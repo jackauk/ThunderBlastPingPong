@@ -45,6 +45,18 @@ public class PoseSequence
         // the video's reading kept in user://video/<video>.strokes.json, with the frame.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string Video { get; set; }
+        // The hidden step, just after the contact: the moment the ball leaves the blade, a few
+        // milliseconds after it first touched (the time it rides on the rubber). Too short to see:
+        // the finish after it is what the other player sees, the same whatever happened on the
+        // blade, so it can be a fake. Touches are the ways the touch can really end (see Touch):
+        // the NPC picks one of them at random each time it plays the motion.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Hidden { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<Touch> Touches { get; set; }
+        // The first form of the touches: only their styles ("max", "top"...), read as touches.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string> Endings { get; set; }
         [JsonIgnore]
         public bool ShortTurn
         {
@@ -65,6 +77,201 @@ public class PoseSequence
     // back of the ball (topspin), down and under it (backspin), or across it, to the player's left
     // or right (sidespin); AsMade: the way the path goes.
     public enum Brush { AsMade, Top, Back, SideLeft, SideRight }
+
+    // How a touch on the blade can end (the hidden step's endings), each a spin level and brush:
+    //  - MaxSpin: the thinnest brush the way the stroke goes (under a serve's ball: backspin;
+    //    up a loop: topspin): the most spin, the least force;
+    //  - LightSpin: half brush, half push, the way the stroke goes;
+    //  - Topspin / Backspin: brushed up the back of the ball / down under it, heavy;
+    //  - SideLeft / SideRight: brushed across to the left / right, heavy sidespin;
+    //  - NoSpin: through the middle, all push: a "dead" ball that looks like a spinny one.
+    public enum Ending { MaxSpin, LightSpin, Topspin, Backspin, SideLeft, SideRight, NoSpin }
+
+    static readonly (Ending Ending, string Id, string Words, SpinLevel Level, Brush Brush)[] EndingTable =
+    {
+        (Ending.MaxSpin, "max", "max spin", SpinLevel.Heavy, Brush.AsMade),
+        (Ending.LightSpin, "light", "light spin", SpinLevel.Light, Brush.AsMade),
+        (Ending.Topspin, "top", "topspin", SpinLevel.Heavy, Brush.Top),
+        (Ending.Backspin, "back", "backspin", SpinLevel.Heavy, Brush.Back),
+        (Ending.SideLeft, "left", "sidespin left", SpinLevel.Heavy, Brush.SideLeft),
+        (Ending.SideRight, "right", "sidespin right", SpinLevel.Heavy, Brush.SideRight),
+        (Ending.NoSpin, "none", "no spin", SpinLevel.None, Brush.AsMade),
+    };
+
+    public static Ending[] AllEndings => System.Array.ConvertAll(EndingTable, e => e.Ending);
+    public static string IdOf(Ending e) => System.Array.Find(EndingTable, x => x.Ending == e).Id;
+    public static string WordsOf(Ending e) => System.Array.Find(EndingTable, x => x.Ending == e).Words;
+    public static (SpinLevel Level, Brush Brush) SpinOf(Ending e)
+    {
+        var x = System.Array.Find(EndingTable, x => x.Ending == e);
+        return (x.Level, x.Brush);
+    }
+    static Ending? EndingOfId(string id)
+    {
+        int i = System.Array.FindIndex(EndingTable, x => x.Id == id?.ToLowerInvariant());
+        return i >= 0 ? EndingTable[i].Ending : null;
+    }
+
+    // A template's endings: a serve can end in its own heavy spin, topspin or sidespin, or none,
+    // all behind the same finish; a rally stroke in its own spin (heavy or light), sidespin, or none.
+    public static readonly Ending[] ServeEndings = { Ending.MaxSpin, Ending.Topspin, Ending.SideLeft, Ending.SideRight, Ending.NoSpin };
+    public static readonly Ending[] StrokeEndings = { Ending.MaxSpin, Ending.LightSpin, Ending.SideLeft, Ending.SideRight, Ending.NoSpin };
+
+    // How long the ball rides on the blade, as the Pose Lab reads a contact: a smash drives
+    // straight through the ball (the path square to the face) and it springs straight off; a thin
+    // brush (the path along the face) carries it along the rubber, the most spin and the least
+    // force; in between with the path's angle to the face. (The game's hit keeps the rubber's
+    // measured compression time, Ball.ContactTime; this is how long the stroke keeps the ball on.)
+    public const float SmashDwellMs = 1.0f;
+    public const float SpinDwellMs = 4.0f;
+    public static float DwellMs(float angleToFace) =>
+        Mathf.Lerp(SpinDwellMs, SmashDwellMs, Mathf.Clamp(angleToFace, 0f, 90f) / 90f);
+    public static float DwellMs(Ending e) => DwellMs(BrushAngle(SpinOf(e).Level));
+
+    // One way the touch on the blade ends (the hidden step's touch styles), set in the Pose Lab's
+    // contact popup: the style it started from (an Ending's id), where the ball leaves the face
+    // from where it first touched (Ride: x across, y along the blade, metres, paddle space; null
+    // until the lab works it out), and how long it was on the blade (Ms). Spin ("none", "light",
+    // "heavy") and Brush ("top", "back", "left", "right"; null: the way the swing goes) are what
+    // the game serves with: the style's own until the touch is edited by hand, then what the lab
+    // makes of the ride and the time.
+    public class Touch
+    {
+        public string Style { get; set; } = "max";
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public float[] Ride { get; set; }
+        public float Ms { get; set; } = SpinDwellMs;
+        public string Spin { get; set; } = "heavy";
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string Brush { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Edited { get; set; } // moved or retimed by hand
+
+        [JsonIgnore]
+        public Ending Ending => EndingOfId(Style) ?? Ending.MaxSpin;
+        [JsonIgnore]
+        public string Words => WordsOf(Ending) + (Edited ? " (yours)" : "");
+        [JsonIgnore]
+        public SpinLevel Level => System.Enum.TryParse(Spin, true, out SpinLevel l) ? l : SpinLevel.Heavy;
+        [JsonIgnore]
+        public PoseSequence.Brush Brushing => Brush switch
+        {
+            "top" => PoseSequence.Brush.Top,
+            "back" => PoseSequence.Brush.Back,
+            "left" => PoseSequence.Brush.SideLeft,
+            "right" => PoseSequence.Brush.SideRight,
+            _ => PoseSequence.Brush.AsMade,
+        };
+
+        public static string IdOf(PoseSequence.Brush b) => b switch
+        {
+            PoseSequence.Brush.Top => "top",
+            PoseSequence.Brush.Back => "back",
+            PoseSequence.Brush.SideLeft => "left",
+            PoseSequence.Brush.SideRight => "right",
+            _ => null,
+        };
+
+        // A touch as its style comes: its spin and brush, and its time on the blade.
+        public static Touch Of(Ending e)
+        {
+            var (level, brush) = SpinOf(e);
+            return new Touch { Style = PoseSequence.IdOf(e), Ms = DwellMs(e), Spin = level.ToString().ToLowerInvariant(), Brush = IdOf(brush) };
+        }
+
+        // The spin level its time on the blade gives: long is a thin brush, short a hit through.
+        public static SpinLevel LevelFor(float ms) => ms >= 3.0f ? SpinLevel.Heavy : ms >= 1.8f ? SpinLevel.Light : SpinLevel.None;
+    }
+
+    // The angle of the racket's path to the face (degrees) that keeps the ball this long on the
+    // blade (DwellMs the other way round).
+    public static float AngleFor(float ms) => 90f * Mathf.Clamp((SpinDwellMs - ms) / (SpinDwellMs - SmashDwellMs), 0f, 1f);
+
+    // The hidden step after the contact (-1: none).
+    [JsonIgnore]
+    public int HiddenIndex
+    {
+        get
+        {
+            int c = ContactIndex;
+            return c >= 0 && c + 1 < Steps.Count && Steps[c + 1].Hidden ? c + 1 : -1;
+        }
+    }
+
+    // The finish: the step after the contact, past the hidden step if there is one.
+    [JsonIgnore]
+    public int FinishIndex => HiddenIndex >= 0 ? HiddenIndex + 1 : ContactIndex + 1;
+
+    // The hidden step's touches, the list itself (edit it, then ShapeHidden); empty without a
+    // hidden step. Styles saved in the first form (Step.Endings) are read as touches.
+    [JsonIgnore]
+    public List<Touch> Touches
+    {
+        get
+        {
+            int h = HiddenIndex;
+            if (h < 0)
+                return new List<Touch>();
+            Step hidden = Steps[h];
+            if (hidden.Touches == null)
+            {
+                hidden.Touches = new List<Touch>();
+                foreach (string id in hidden.Endings ?? new List<string>())
+                    if (EndingOfId(id) is Ending e)
+                        hidden.Touches.Add(Touch.Of(e));
+                hidden.Endings = null;
+            }
+            return hidden.Touches;
+        }
+    }
+
+    // Puts a hidden step between the contact and the finish with touches of these styles (or
+    // gives the one there these). Needs a contact with a step after it.
+    public bool AddHidden(IEnumerable<Ending> endings)
+    {
+        int c = ContactIndex;
+        if (c < 0 || c + 1 >= Steps.Count)
+            return false;
+        if (HiddenIndex < 0)
+            Steps.Insert(c + 1, new Step { Name = HiddenName, Hidden = true, Duration = 0f, Values = new Dictionary<string, float>(Steps[c].Values) });
+        Steps[c + 1].Touches = new List<Touch>();
+        foreach (Ending e in endings)
+            Steps[c + 1].Touches.Add(Touch.Of(e));
+        Steps[c + 1].Endings = null;
+        ShapeHidden();
+        return true;
+    }
+
+    public void RemoveHidden()
+    {
+        int h = HiddenIndex;
+        if (h < 0)
+            return;
+        if (h + 1 < Steps.Count)
+            Steps[h + 1].Duration += Steps[h].Duration; // its time back to the finish
+        Steps.RemoveAt(h);
+    }
+
+    public const string HiddenName = "ball leaves the blade (hidden)";
+
+    // The hidden step as the swing plays it: as long as the longest ending keeps the ball on the
+    // blade, the racket where the move from the contact to the finish has it by then.
+    public void ShapeHidden()
+    {
+        int h = HiddenIndex;
+        if (h < 0)
+            return;
+        float ms = SmashDwellMs;
+        foreach (Touch t in Touches)
+            ms = Mathf.Max(ms, t.Ms);
+        // Its time comes out of the finish's, so the swing keeps its timing to the millisecond.
+        float was = Steps[h].Duration;
+        Steps[h].Duration = ms * 0.001f;
+        if (h + 1 < Steps.Count)
+            Steps[h + 1].Duration = Mathf.Max(Steps[h + 1].Duration + was - Steps[h].Duration, 0.01f);
+        Steps[h].Name = HiddenName;
+        Steps[h].Values = Sample(StartOf(h));
+    }
 
     [JsonIgnore]
     public Brush ContactBrush
@@ -124,8 +331,9 @@ public class PoseSequence
     public const float SnapBrake = 500f; // m/s², the racket's deceleration as the forearm stops it
 
     // What the profile makes of the steps' places and move times (metres, seconds, m/s).
+    // Hidden: the hidden step (-1: none), on the way from the contact to the finish (FinishStep).
     public record Swing(FinishStyle Style, int Contact, float InDistance, float InTime, float ContactSpeed, float PeakSpeed,
-                        float FinishDistance, float StopDistance, float StopTime);
+                        float FinishDistance, float StopDistance, float StopTime, int Hidden = -1, int FinishStep = -1);
 
     // The contact step: the one marked as meeting the ball (Step.Meets), else the first named
     // "contact...", or in a serve (a ball shown at the start and
@@ -160,6 +368,8 @@ public class PoseSequence
         float nearest = float.MaxValue;
         for (int i = apex + 1; i < Steps.Count; i++)
         {
+            if (Steps[i].Hidden)
+                continue; // the ball leaving the blade, not meeting it
             float d = RacketOf(Steps[i]).DistanceTo(BallOf(Steps[i]));
             if (d < nearest)
                 (nearest, contact) = (d, i);
@@ -174,18 +384,18 @@ public class PoseSequence
         get
         {
             int c = ContactIndex;
-            return c >= 1 && c + 1 < Steps.Count;
+            return c >= 1 && FinishIndex < Steps.Count;
         }
     }
 
     [JsonIgnore]
     public FinishStyle Finish
     {
-        get => HasFinish && System.Enum.TryParse(Steps[ContactIndex + 1].Finish, true, out FinishStyle f) ? f : FinishStyle.Normal;
+        get => HasFinish && System.Enum.TryParse(Steps[FinishIndex].Finish, true, out FinishStyle f) ? f : FinishStyle.Normal;
         set
         {
             if (HasFinish)
-                Steps[ContactIndex + 1].Finish = value == FinishStyle.Normal ? null : value.ToString().ToLowerInvariant();
+                Steps[FinishIndex].Finish = value == FinishStyle.Normal ? null : value.ToString().ToLowerInvariant();
         }
     }
 
@@ -214,7 +424,10 @@ public class PoseSequence
         int c = ContactIndex;
         FinishStyle style = Finish;
         float d1 = RacketOf(Steps[c - 1]).DistanceTo(RacketOf(Steps[c])), t1 = Steps[c].Duration;
-        float d2 = RacketOf(Steps[c]).DistanceTo(RacketOf(Steps[c + 1])), t2 = Steps[c + 1].Duration;
+        // From the contact to the finish, through the hidden step (the racket's way does not
+        // change for it: the finish is played the same whatever happened on the blade).
+        int h = HiddenIndex, fin = FinishIndex;
+        float d2 = RacketOf(Steps[c]).DistanceTo(RacketOf(Steps[fin])), t2 = Steps[fin].Duration + (h >= 0 ? Steps[h].Duration : 0f);
         if (d1 < 1e-3f || t1 < 1e-4f)
             return null;
         float average = d1 / t1, contact = ContactSlope(style) * average;
@@ -231,7 +444,7 @@ public class PoseSequence
             _ => d2,
         };
         float stopTime = style == FinishStyle.Normal ? t2 : Mathf.Min(contact > 1e-3f ? 2f * stop / contact : t2, t2);
-        return new Swing(style, c, d1, t1, contact, peak, d2, stop, stopTime);
+        return new Swing(style, c, d1, t1, contact, peak, d2, stop, stopTime, h, fin);
     }
 
     public string Name { get; set; } = "";
@@ -284,8 +497,14 @@ public class PoseSequence
                 bool shortTurn = Steps[i].ShortTurn;
                 if (swing != null && i == swing.Contact)
                     return Blend(Steps[i - 1].Values, Steps[i].Values, IntoContact(swing.Style, f), shortTurn);
-                if (swing != null && i == swing.Contact + 1)
-                    return Blend(Steps[i - 1].Values, Steps[i].Values, ThroughFinish(swing, Mathf.Min(t, d)), shortTurn);
+                // The hidden step and the finish: one move from the contact to the finish pose.
+                if (swing != null && i == swing.Hidden)
+                    return Blend(Steps[swing.Contact].Values, Steps[swing.FinishStep].Values, ThroughFinish(swing, Mathf.Min(t, d)), Steps[swing.FinishStep].ShortTurn);
+                if (swing != null && i == swing.FinishStep)
+                {
+                    float since = (swing.Hidden >= 0 ? Steps[swing.Hidden].Duration : 0f) + Mathf.Min(t, d);
+                    return Blend(Steps[swing.Contact].Values, Steps[i].Values, ThroughFinish(swing, since), shortTurn);
+                }
                 if (ease)
                     f = Mathf.SmoothStep(0f, 1f, f);
                 return Blend(Reached(i - 1, swing), Steps[i].Values, f, shortTurn);
@@ -308,8 +527,8 @@ public class PoseSequence
     // The pose step i really reaches: a snap or soft finish stops short of its pose.
     Dictionary<string, float> Reached(int i, Swing swing)
     {
-        if (swing != null && i == swing.Contact + 1 && swing.Style != FinishStyle.Normal && swing.FinishDistance > 1e-4f)
-            return Blend(Steps[i - 1].Values, Steps[i].Values, swing.StopDistance / swing.FinishDistance, Steps[i].ShortTurn);
+        if (swing != null && i == swing.FinishStep && swing.Style != FinishStyle.Normal && swing.FinishDistance > 1e-4f)
+            return Blend(Steps[swing.Contact].Values, Steps[i].Values, swing.StopDistance / swing.FinishDistance, Steps[i].ShortTurn);
         return new Dictionary<string, float>(Steps[i].Values);
     }
 
@@ -391,20 +610,23 @@ public class PoseSequence
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
-    public static string PathOf(string name) => ProjectSettings.GlobalizePath($"{Folder}/{name}.json");
+    public static string PathOf(string name) => ProjectSettings.GlobalizePath(ResOf(name));
+    public static string ResOf(string name) => $"{Folder}/{name}.json";
 
     public void Save()
     {
+        ShapeHidden();
         Directory.CreateDirectory(ProjectSettings.GlobalizePath(Folder));
         File.WriteAllText(PathOf(Name), JsonSerializer.Serialize(this, Json));
     }
 
     public static PoseSequence Load(string name)
     {
-        string path = PathOf(name);
-        if (!File.Exists(path))
+        // (GameData: from the project folder, or packed in the APK)
+        string path = ResOf(name);
+        if (!GameData.Exists(path))
             return null;
-        var sequence = JsonSerializer.Deserialize<PoseSequence>(File.ReadAllText(path));
+        var sequence = JsonSerializer.Deserialize<PoseSequence>(GameData.Read(path));
         if (sequence != null)
             sequence.Name = name;
         return sequence;
@@ -412,14 +634,6 @@ public class PoseSequence
 
     public static List<string> Saved()
     {
-        var names = new List<string>();
-        string folder = ProjectSettings.GlobalizePath(Folder);
-        if (Directory.Exists(folder))
-        {
-            foreach (string file in Directory.GetFiles(folder, "*.json"))
-                names.Add(System.IO.Path.GetFileNameWithoutExtension(file));
-        }
-        names.Sort();
-        return names;
+        return GameData.JsonNames(Folder);
     }
 }

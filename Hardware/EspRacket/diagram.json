@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "author": "Thunder Blast Ping Pong",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "imu", "top": 10, "left": 220, "attrs": {} },
+    { "type": "wokwi-led", "id": "buzz", "top": 180, "left": -140, "attrs": { "color": "red", "label": "buzz (motor)" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 250, "left": -110, "rotate": 90, "attrs": { "value": "220" } },
+    { "type": "wokwi-pushbutton", "id": "centre", "top": 260, "left": 200, "attrs": { "color": "green", "label": "centre" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "imu:VCC", "esp:3V3", "red", [ "h-20", "v-40" ] ],
+    [ "imu:GND", "esp:GND.2", "black", [ "h-30" ] ],
+    [ "imu:SDA", "esp:21", "green", [ "h-40" ] ],
+    [ "imu:SCL", "esp:22", "blue", [ "h-50" ] ],
+    [ "esp:25", "buzz:A", "orange", [ "h-40" ] ],
+    [ "buzz:C", "r1:1", "black", [] ],
+    [ "r1:2", "esp:GND.1", "black", [ "v20", "h100" ] ],
+    [ "esp:4", "centre:1.l", "purple", [ "h60" ] ],
+    [ "centre:2.l", "esp:GND.3", "black", [ "h-20" ] ]
+  ],
+  "dependencies": {}
+}

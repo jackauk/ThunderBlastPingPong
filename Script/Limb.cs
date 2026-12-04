@@ -55,6 +55,60 @@ public static class Limb
         return node;
     }
 
+    // A limb shaped like the real one, of unit length along Y (from -0.5 at its start to 0.5 at its
+    // end), stretched between joints by PlaceBone as Bone is: its radius (metres, kept as the
+    // bone stretches) follows the profile, given as (how far along 0..1, radius) from start to
+    // end and eased between, so a thigh can be full at the top and taper to the knee. Open at
+    // the ends, which the joints' spheres cover.
+    public static MeshInstance3D Profiled(Node3D parent, (float At, float Radius)[] profile, Material material)
+    {
+        float RadiusAt(float t)
+        {
+            if (t <= profile[0].At)
+                return profile[0].Radius;
+            for (int i = 1; i < profile.Length; i++)
+                if (t <= profile[i].At)
+                    return Mathf.Lerp(profile[i - 1].Radius, profile[i].Radius,
+                        Mathf.SmoothStep(0f, 1f, (t - profile[i - 1].At) / (profile[i].At - profile[i - 1].At)));
+            return profile[^1].Radius;
+        }
+
+        const int rings = 24, sides = 24;
+        var st = new SurfaceTool();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+        (Vector3 P, Vector3 N) At(int ring, int side)
+        {
+            float t = (float)ring / rings, a = Mathf.Tau * side / sides;
+            float r = RadiusAt(t);
+            // The slope of the side (radius per unit of length) tips the normal along the limb;
+            // the engine's normal matrix carries it through the stretch along Y.
+            float slope = (RadiusAt(Mathf.Min(t + 0.01f, 1f)) - RadiusAt(Mathf.Max(t - 0.01f, 0f))) / 0.02f;
+            var round = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+            return (round * r + Vector3.Up * (t - 0.5f), (round - Vector3.Up * slope).Normalized());
+        }
+        void Vertex((Vector3 P, Vector3 N) v)
+        {
+            st.SetNormal(v.N);
+            st.AddVertex(v.P);
+        }
+        for (int i = 0; i < rings; i++)
+            for (int k = 0; k < sides; k++)
+            {
+                // Clockwise seen from outside: Godot's front faces.
+                var a = At(i, k);
+                var b = At(i + 1, k);
+                var c = At(i + 1, k + 1);
+                var d = At(i, k + 1);
+                Vertex(a); Vertex(c); Vertex(b);
+                Vertex(a); Vertex(d); Vertex(c);
+            }
+        var mesh = st.Commit();
+        mesh.SurfaceSetMaterial(0, material);
+        var node = new MeshInstance3D { Mesh = mesh };
+        parent.AddChild(node);
+        return node;
+    }
+
     public static void PlaceBone(MeshInstance3D bone, Vector3 from, Vector3 to)
     {
         Basis basis = AlongY(to - from);

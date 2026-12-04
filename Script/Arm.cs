@@ -48,7 +48,7 @@ public partial class Arm : Node3D
     // across, along, across): the biceps swelling the middle of the upper arm, the point of the
     // elbow (olecranon) sticking out behind the bend just past the end of the upper arm, and the
     // forearm's muscles making it widest just below the elbow, tapering to a slim wrist.
-    static readonly Vector3 BicepsSize = new(0.098f, 0.2f, 0.098f);
+    static readonly Vector3 BicepsSize = new(0.108f, 0.2f, 0.108f);
     const float BicepsAt = 0.45f;                     // of the way from shoulder to elbow
     static readonly Vector3 OlecranonSize = new(0.05f, 0.06f, 0.05f);
     static readonly Vector3 ForearmMuscleSize = new(0.088f, 0.15f, 0.088f);
@@ -70,10 +70,12 @@ public partial class Arm : Node3D
     public override void _Ready()
     {
         TopLevel = true;
-        shoulder = Limb.Joint(this, 0.062f, Sleeve);
-        upperArm = Limb.Bone(this, 0.05f, 0.036f, Skin);
+        // The upper arm as an adult's (circumference about 35 cm at the deltoid, 30 round the
+        // biceps, 25 above the elbow): the shoulder's cap, the biceps, tapering to the elbow.
+        shoulder = Limb.Joint(this, 0.068f, Sleeve);
+        upperArm = Limb.Profiled(this, new[] { (0f, 0.058f), (0.18f, 0.056f), (0.45f, 0.049f), (0.8f, 0.042f), (1f, 0.039f) }, Skin);
         biceps = Limb.Ellipsoid(this, Vector3.Zero, Vector3.One, Skin);
-        elbow = Limb.Joint(this, 0.038f, Skin);
+        elbow = Limb.Joint(this, 0.04f, Skin);
         olecranon = Limb.Ellipsoid(this, Vector3.Zero, Vector3.One, Skin);
         forearm = Limb.Bone(this, 0.037f, 0.026f, Skin);
         forearmMuscle = Limb.Ellipsoid(this, Vector3.Zero, Vector3.One, Skin);

@@ -40,6 +40,7 @@ public partial class Blade : Node3D, IBallHitter
     public Paddle Paddle => paddle;
 
     Paddle paddle;
+    HeldArm arm; // the player's forearm: not drawn while the phone is the racket (the player's own arm holds it)
     // The equipped racket's two faces (Equipment), read on the main thread each frame, and the
     // one the stroke being planned is struck with: per thread, since a plan is worked out in the
     // background while the ball comes.
@@ -54,6 +55,8 @@ public partial class Blade : Node3D, IBallHitter
     Button held;                // the button down now (left wins if both)
     ulong pressedAt;            // real-time ms, so slow motion does not charge faster
     BallState? predicted;       // the ball where it will meet the blade, while it comes
+    float? autoHeight;          // the phone racket's height, following the coming ball
+    const float AutoHeightRate = 8f; // per second
 
     // The stroke worked out ahead, and what for.
     record PlanFor(Shot Shot, float Power, BallState Ball, bool Forehand, float AimX);
@@ -69,7 +72,7 @@ public partial class Blade : Node3D, IBallHitter
     {
         paddle = GetNode<Paddle>("Paddle");
         // The player's forearm holding the racket (the player has no body): the hand runs into it.
-        AddChild(new HeldArm
+        AddChild(arm = new HeldArm
         {
             Name = "Arm",
             Paddle = paddle,
@@ -86,14 +89,33 @@ public partial class Blade : Node3D, IBallHitter
     {
         float dt = (float)delta;
         UseEquipment();
+        arm.Visible = !RemoteRacket.InUse;
         ReadButtons();
-        Vector2 mouse = GetViewport().GetMousePosition() / GetViewport().GetVisibleRect().Size;
+        // The phone racket when one is connected (RemoteRacket), else the mouse.
+        Vector2 mouse = RemoteRacket.InUse ? RemoteRacket.Aim : GetViewport().GetMousePosition() / GetViewport().GetVisibleRect().Size;
         float reachZ = restZ;
         if (TargetBall != null && TargetBall.HittableBy == Side)
             reachZ = Mathf.Clamp(TargetBall.State.Position.Z, MinReachZ, restZ);
+        // The phone racket moves across as far from the middle as the phone in the hand; its
+        // height is the coming ball's (the top of its bounce within reach), the middle's between
+        // balls: the phone's tip and turn are the blade's angle, not its height.
+        Vector2 middle = new((HorizontalRange.X + HorizontalRange.Y) / 2f, (HeightRange.X + HeightRange.Y) / 2f);
+        if (RemoteRacket.InUse)
+        {
+            // In and out: the phone's, not the ball's (to play a short ball, reach in; a long
+            // one, step back), unless the player switched on Auto depth. Up and down: the ball's
+            // height where the racket is.
+            if (PhoneDepth)
+                reachZ = Mathf.Clamp(restZ - RemoteRacket.Depth, PhoneNearZ, PhoneFarZ);
+            float wantY = BallAtRacket() is float top ? Mathf.Clamp(top, HeightRange.X, HeightRange.Y) : middle.Y;
+            autoHeight = Mathf.Lerp(autoHeight ?? middle.Y, wantY, 1f - Mathf.Exp(-AutoHeightRate * dt));
+        }
+        else
+            autoHeight = null;
         Position = new Vector3(
-            Mathf.Lerp(HorizontalRange.X, HorizontalRange.Y, Mathf.Clamp(mouse.X, 0f, 1f)),
-            Mathf.Lerp(HeightRange.Y, HeightRange.X, Mathf.Clamp(mouse.Y, 0f, 1f)),
+            RemoteRacket.InUse ? Mathf.Clamp(middle.X + RemoteRacket.Offset.X, HorizontalRange.X, HorizontalRange.Y)
+                : Mathf.Lerp(HorizontalRange.X, HorizontalRange.Y, Mathf.Clamp(mouse.X, 0f, 1f)),
+            autoHeight ?? Mathf.Lerp(HeightRange.Y, HeightRange.X, Mathf.Clamp(mouse.Y, 0f, 1f)),
             Mathf.Lerp(Position.Z, reachZ, 1f - Mathf.Exp(-20f * dt)));
 
         // The mouse's sideways motion, measured in real time, steers the stroke a little.
@@ -107,11 +129,17 @@ public partial class Blade : Node3D, IBallHitter
         float eta = TimeToContact(out predicted);
         var (button, power) = Asked();
         Shot shot = Choose(button, power, predicted ?? TargetBall?.State ?? default);
-        paddle.ChooseSide(Position.X - BodyCentreX);
+        // The phone racket: the side its face turned towards the table plays (turned over, the
+        // backhand), wherever it is.
+        paddle.ChooseSide(RemoteRacket.InUse ? (RemoteRacket.FrontForward ? 1f : -1f) : Position.X - BodyCentreX);
         float backswing = shot is Shot.Block or Shot.Push ? 0.5f : Mathf.Lerp(0.5f, 1f, power);
         bool ours = TargetBall != null && TargetBall.HittableBy == Side;
-        paddle.Windup = eta < 0f || !ours ? 0f : Mathf.Clamp(eta / ForwardSwingTime, 0f, 1f) * backswing;
+        // (the phone racket's back-swing is the player's arm: none of its own)
+        paddle.Windup = eta < 0f || !ours || RemoteRacket.InUse ? 0f : Mathf.Clamp(eta / ForwardSwingTime, 0f, 1f) * backswing;
+        // The phone racket's blade turns as the phone does (a stroke still plays its own face).
         paddle.FaceTilt = 0f;
+        paddle.Held = RemoteRacket.InUse ? new Basis(RemoteRacket.Held) : null;
+        paddle.HeldReady = new Basis(RemoteRacket.Ready);
         paddle.Style = StyleOf(shot);
         ShowHud(button, power, shot);
         PlanAhead(eta);
@@ -153,6 +181,17 @@ public partial class Blade : Node3D, IBallHitter
 
     void ReadButtons()
     {
+        // The phone racket: a swing up is the left button, down the right one, its power as
+        // the swing's speed has it. The mouse buttons do nothing then (no short / long press).
+        if (RemoteRacket.InUse)
+        {
+            var (stroke, power) = RemoteRacket.Asked();
+            held = stroke switch { RemoteRacket.Stroke.Drive => Button.Left, RemoteRacket.Stroke.Cut => Button.Right, _ => Button.None };
+            remotePower = power;
+            remoteMoved = stroke != RemoteRacket.Stroke.None;
+            return;
+        }
+        remotePower = null;
         Button now = Input.IsMouseButtonPressed(MouseButton.Left) ? Button.Left
                    : Input.IsMouseButtonPressed(MouseButton.Right) ? Button.Right
                    : Button.None;
@@ -161,6 +200,9 @@ public partial class Blade : Node3D, IBallHitter
         held = now;
         pressedAt = Time.GetTicksMsec();
     }
+
+    float? remotePower; // the phone flick's power, while the phone is the racket
+    bool remoteMoved;   // the phone moved just now (a swing or a gentle move): it plays the ball
 
     float PowerSince(ulong from, ulong to) => Mathf.Clamp((to - from) / 1000f / FullChargeTime, 0f, 1f);
 
@@ -174,6 +216,8 @@ public partial class Blade : Node3D, IBallHitter
     {
         if (held == Button.None)
             return (Button.None, 0f);
+        if (remotePower is float flick)
+            return (held, flick);
         ulong ms = Time.GetTicksMsec() + (ulong)(Mathf.Max(eta, 0f) / (float)Engine.TimeScale * 1000f);
         return (held, PowerSince(pressedAt, ms));
     }
@@ -453,9 +497,9 @@ public partial class Blade : Node3D, IBallHitter
         float time = -1f;
         for (float t = 0f; t < 1.2f; t += dt)
         {
-            if (bounced && s.Position.Z * Side >= MinReachZ)
+            if (bounced && s.Position.Z * Side >= NearZ)
             {
-                float offset = new Vector2(s.Position.X - Position.X, s.Position.Y - Position.Y).Length();
+                float offset = OffsetFrom(s.Position);
                 if (offset < closest)
                 {
                     closest = offset;
@@ -464,7 +508,7 @@ public partial class Blade : Node3D, IBallHitter
                 }
             }
             BallEvent happened = Ball.Step(ref s, dt, false);
-            if (happened is BallEvent.Floor or BallEvent.Net || s.Position.Z * Side > restZ + 0.1f)
+            if (happened is BallEvent.Floor or BallEvent.Net || s.Position.Z * Side > FarZ)
                 break;
             if (happened == BallEvent.Table && TableSpec.SideOf(s.Position.Z) == Side) // a serve bounces on the far half first
             {
@@ -476,17 +520,71 @@ public partial class Blade : Node3D, IBallHitter
         return time;
     }
 
+    // Where the racket's head is: the hitting point, or for the phone racket, turned about the
+    // handle by the wrist, wherever its head has swung to.
+    Vector3 Head => RemoteRacket.InUse ? Position + paddle.Position : Position;
+
+    // The phone racket reaches in over the table and steps back from it (its depth is the
+    // player's); the mouse's reaches in by itself as far as MinReachZ, and waits at restZ.
+    const float PhoneNearZ = 0.25f, PhoneFarZ = 3.2f;
+    const float DepthReach = 0.22f; // m in and out the phone racket's head meets the ball within
+    static bool PhoneDepth => RemoteRacket.InUse && !RemoteRacket.AutoDepth;
+    float NearZ => PhoneDepth ? PhoneNearZ : MinReachZ;
+    float FarZ => PhoneDepth ? PhoneFarZ : restZ + 0.1f;
+
+    // How far the ball is from the racket's head, as the reach counts it: across and up (the
+    // mouse's racket meets the ball wherever it is in depth); for the phone racket in depth too,
+    // so a racket too far in or out misses.
+    float OffsetFrom(Vector3 ball)
+    {
+        Vector3 head = Head;
+        float x = ball.X - head.X, y = ball.Y - head.Y;
+        float z = PhoneDepth ? (ball.Z - head.Z) * Reach / DepthReach : 0f;
+        return Mathf.Sqrt(x * x + y * y + z * z);
+    }
+
+    // The coming ball's height where the phone racket is in depth, after bouncing on our half
+    // (it waits for it there); null if it does not get there.
+    float? BallAtRacket()
+    {
+        if (TargetBall == null || !TargetBall.Simulating || TargetBall.State.Velocity.Z * Side <= 0f)
+            return null;
+        BallState s = TargetBall.State;
+        bool bounced = TargetBall.HittableBy == Side;
+        float? top = null;
+        float nearest = DepthReach * 1.5f;
+        for (float t = 0f; t < 1.5f; t += Ball.SubStepTime)
+        {
+            float away = Mathf.Abs(s.Position.Z - Head.Z);
+            if (bounced && away < nearest)
+            {
+                nearest = away;
+                top = s.Position.Y;
+            }
+            BallEvent happened = Ball.Step(ref s, Ball.SubStepTime, false);
+            if (happened is BallEvent.Floor or BallEvent.Net || s.Position.Z * Side > FarZ)
+                break;
+            if (happened == BallEvent.Table && TableSpec.SideOf(s.Position.Z) == Side)
+            {
+                if (bounced)
+                    break;
+                bounced = true;
+            }
+        }
+        return top;
+    }
+
     public bool TryHit(Ball ball)
     {
         Vector3 contact = ball.State.Position;
-        float offset = new Vector2(contact.X - Position.X, contact.Y - Position.Y).Length();
-        if (contact.Z < MinReachZ || offset > Reach)
+        float offset = OffsetFrom(contact);
+        if (contact.Z < NearZ || offset > Reach)
         {
             closestOffset = float.MaxValue;
             return false;
         }
         // Strike at the ball's closest approach to the blade centre, not where it enters reach.
-        if (offset < closestOffset && contact.Z < restZ + 0.1f)
+        if (offset < closestOffset && contact.Z < FarZ)
         {
             closestOffset = offset;
             return false;
@@ -497,6 +595,10 @@ public partial class Blade : Node3D, IBallHitter
         // Decided now, from the buttons as they are at the touch.
         ReadButtons();
         var (button, power) = Asked();
+        // The phone racket plays only as it moves: held still, the ball goes by (no stroke of
+        // its own, as the mouse's block / push).
+        if (RemoteRacket.InUse && !remoteMoved)
+            return false;
         Shot shot = Choose(button, power, ball.State);
         // The mouse's sideways motion swings the racket across a little (less on a block or push)
         // and turns the aim.
@@ -533,8 +635,15 @@ public partial class Blade : Node3D, IBallHitter
         DebugOverlay.Log($"  you {shot.ToString().ToLower()}{(button == Button.None ? "" : $" ({button.ToString().ToLower()} button, {power * 100f:F0}%)")}: racket ({racket.X:F1}, {racket.Y:F1}, {racket.Z:F1}) m/s, face pitch {Mathf.RadToDeg(face.X):F0}° yaw {Mathf.RadToDeg(face.Y):F0}°, ball {after.Velocity.Length():F1} m/s {-after.Spin.X / Mathf.Tau:F0} rev/s");
         DebugOverlay.Log("    " + Ball.Describe(Ball.Analyse(before, ShotSolver.FaceNormal(face, Side), racket, Ball.RubberGrip, Hitter)));
 
-        // A stroke uses up the press: a button still held starts charging again.
+        // A stroke uses up the press: a button still held starts charging again (a phone's
+        // flick counts once).
         pressedAt = Time.GetTicksMsec();
+        if (RemoteRacket.InUse)
+        {
+            RemoteRacket.Consume();
+            // The phone buzzes as the ball meets the racket: longer and stronger the harder it is hit.
+            PhoneHost.Vibrate(35 + (int)(power * 45f), Mathf.Lerp(0.5f, 1f, power));
+        }
         return true;
     }
 
@@ -571,7 +680,9 @@ public partial class Blade : Node3D, IBallHitter
             Button.Right => new Color(0.35f, 0.65f, 1f), // backspin, as its blue glow
             _ => new Color(1f, 1f, 1f, 0.6f),
         };
-        shotLabel.Text = button == Button.None ? "block / push" : $"{shot.ToString().ToUpper()}  {(power < 0.34f ? "slow" : power < 0.67f ? "medium" : "fast")}";
+        shotLabel.Text = button != Button.None ? $"{shot.ToString().ToUpper()}  {(power < 0.34f ? "slow" : power < 0.67f ? "medium" : "fast")}"
+            : RemoteRacket.InUse && !remoteMoved ? "swing to hit"
+            : "block / push";
         shotLabel.AddThemeColorOverride("font_color", colour);
         chargeBar.Value = power * 100f;
         chargeBar.Visible = button != Button.None;

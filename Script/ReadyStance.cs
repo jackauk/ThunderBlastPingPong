@@ -64,7 +64,7 @@ public static class ReadyStance
         System.DateTime newestTime = default;
         foreach (string name in PoseSequence.Saved().Where(IsReadyName))
         {
-            System.DateTime time = File.GetLastWriteTimeUtc(PoseSequence.PathOf(name));
+            System.DateTime time = GameData.Stamp(PoseSequence.ResOf(name));
             if (newest == null || time > newestTime)
                 (newest, newestTime) = (name, time);
         }
@@ -75,10 +75,10 @@ public static class ReadyStance
     // file is being written).
     static PoseSequence Load(string name)
     {
-        string path = PoseSequence.PathOf(name);
-        if (!File.Exists(path))
+        string path = PoseSequence.ResOf(name);
+        if (!GameData.Exists(path))
             return null;
-        System.DateTime time = File.GetLastWriteTimeUtc(path);
+        System.DateTime time = GameData.Stamp(path);
         if (loaded.TryGetValue(name, out var had) && had.Time == time)
             return had.Motion;
         try
